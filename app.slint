@@ -1,0 +1,647 @@
+// Wykorzystanie narzędzi GenAI w zakresie: układ GUI, własne kontrolki (lista, suwak, pole liczbowe),
+// motyw kolorystyczny – narzędzie: Claude (Anthropic); weryfikacja i testy: autor.
+// Font: TeX Gyre Heros – wolny klon Helvetici (licencja GUST Font License), dołączony do programu,
+// żeby wyglądał tak samo na każdym systemie (Windows nie ma Helvetici).
+import "fonts/texgyreheros-regular.otf";
+import "fonts/texgyreheros-bold.otf";
+
+global Theme {
+    // paleta: #110b00  #121210  #4e4444  #a89896  #96dfce
+    out property <color> bg: #110b00;
+    out property <color> panel: #121210;
+    out property <color> card: #1d1a18;          // tło pól (między #121210 a #4e4444)
+    out property <color> card-hover: #2a2523;
+    out property <color> border: #4e4444;
+    out property <color> text: #ece5e3;
+    out property <color> muted: #a89896;
+    out property <color> accent: #96dfce;
+    out property <color> accent-hover: #ade8da;
+    out property <color> on-accent: #110b00;
+    out property <string> font: "TeX Gyre Heros";
+}
+
+component Caption inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: 6px;
+    Caption { text: root.label; }
+    @children
+}
+
+// ---------- suwak (opcjonalnie z ikoną w gałce) ----------
+component Track inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in-out property <float> value;
+    in property <length> knob: 16px;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    callback changed(float);
+
+    property <float> ratio: root.maximum > root.minimum
+        ? max(0, min(1, (root.value - root.minimum) / (root.maximum - root.minimum))) : 0;
+    property <length> usable: max(1px, root.width - root.knob);
+
+    function set-from(px: length) {
+        root.value = root.minimum + max(0, min(1, (px - root.knob / 2) / root.usable)) * (root.maximum - root.minimum);
+        root.changed(root.value);
+    }
+
+    height: root.knob + 4px;
+
+    Rectangle {
+        x: root.knob / 2;
+        y: (root.height - self.height) / 2;
+        width: root.usable;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.border;
+    }
+    Rectangle {
+        x: root.knob / 2;
+        y: (root.height - self.height) / 2;
+        width: root.usable * root.ratio;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        x: root.usable * root.ratio;
+        y: (root.height - self.height) / 2;
+        width: root.knob;
+        height: root.knob;
+        border-radius: self.width / 2;
+        background: ta.pressed || ta.has-hover ? Theme.accent-hover : Theme.accent;
+        border-width: 2px;
+        border-color: Theme.panel;
+        if root.has-icon : Image {
+            source: root.icon;
+            width: root.knob * 0.6;
+            height: root.knob * 0.6;
+            image-fit: contain;
+            colorize: Theme.on-accent;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                root.set-from(self.mouse-x);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.set-from(self.mouse-x);
+            }
+        }
+    }
+}
+
+component Param inherits VerticalLayout {
+    in property <string> label;
+    in property <string> unit;
+    in-out property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    callback changed();
+    spacing: 2px;
+    HorizontalLayout {
+        Text { text: root.label; color: Theme.muted; font-size: 12px; horizontal-stretch: 1; }
+        Text { text: "\{Math.round(root.value * 10) / 10}\{root.unit}"; color: Theme.text; font-size: 12px; font-weight: 700; }
+    }
+    Track {
+        minimum: root.minimum;
+        maximum: root.maximum;
+        value <=> root.value;
+        changed => { root.changed(); }
+    }
+}
+
+// ---------- lista rozwijana ----------
+component Dropdown inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    callback selected(int);
+    height: 36px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.muted : Theme.border;
+    background: Theme.card;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        Text {
+            text: root.model[root.current-index];
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Image {
+            source: @image-url("icons/chevron.svg");
+            width: 12px;
+            image-fit: contain;
+            colorize: Theme.muted;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: root.model.length * 32px + 10px;
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: 5px;
+                for item[i] in root.model : Rectangle {
+                    height: 32px;
+                    border-radius: 6px;
+                    background: ita.has-hover ? Theme.card-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        Text {
+                            text: item;
+                            color: i == root.current-index ? Theme.accent : Theme.text;
+                            font-weight: i == root.current-index ? 700 : 400;
+                            vertical-alignment: center;
+                        }
+                    }
+                    ita := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.current-index = i;
+                            root.selected(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- pole wyboru ----------
+component Check inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+    height: 24px;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+                background: root.checked ? Theme.accent : Theme.card;
+                border-width: root.checked ? 0px : 1px;
+                border-color: ta.has-hover ? Theme.muted : Theme.border;
+                if root.checked : Image {
+                    source: @image-url("icons/check.svg");
+                    width: 12px;
+                    height: 12px;
+                    colorize: Theme.on-accent;
+                }
+            }
+        }
+        Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+// ---------- pole liczbowe z − / + ----------
+component MiniButton inherits Rectangle {
+    in property <image> icon;
+    callback clicked();
+    width: 30px;
+    border-radius: 6px;
+    background: ta.pressed ? Theme.border : ta.has-hover ? Theme.card-hover : transparent;
+    Image { source: root.icon; width: 12px; height: 12px; colorize: Theme.muted; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component NumberBox inherits Rectangle {
+    in-out property <int> value;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    callback edited(int);
+
+    function set(v: int) {
+        root.value = max(root.minimum, min(root.maximum, v));
+        ti.text = "\{root.value}";
+        root.edited(root.value);
+    }
+
+    height: 36px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    background: Theme.card;
+    HorizontalLayout {
+        padding: 3px;
+        MiniButton { icon: @image-url("icons/minus.svg"); clicked => { root.set(root.value - root.step); } }
+        ti := TextInput {
+            text: "\{root.value}";
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            input-type: number;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            accepted => {
+                if (self.text.is-float()) {
+                    root.set(Math.round(self.text.to-float()));
+                } else {
+                    self.text = "\{root.value}";
+                }
+            }
+        }
+        MiniButton { icon: @image-url("icons/plus.svg"); clicked => { root.set(root.value + root.step); } }
+    }
+}
+
+// ---------- przycisk ----------
+component IconButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 40px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.border;
+    opacity: root.enabled ? 1.0 : 0.35;
+    background: !root.enabled ? (root.primary ? Theme.accent : Theme.card)
+        : ta.pressed ? (root.primary ? Theme.accent.darker(0.2) : Theme.border)
+        : ta.has-hover ? (root.primary ? Theme.accent-hover : Theme.card-hover)
+        : (root.primary ? Theme.accent : Theme.card);
+    animate background { duration: 100ms; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image {
+            source: root.icon;
+            width: 14px;
+            image-fit: contain;
+            colorize: root.primary ? Theme.on-accent : Theme.text;
+        }
+        Text {
+            text: root.text;
+            color: root.primary ? Theme.on-accent : Theme.text;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Komputerowe wspomaganie projektowania technologii wytwarzania przyrostowego- projekt Rust D3DMM";
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    preferred-width: 1240px;
+    preferred-height: 880px;
+    min-width: 960px;
+    min-height: 760px;
+
+    // ---- stan pokazywany z Rusta ----
+    in property <image> frame;
+    in property <string> status;
+    in property <float> fill: 0;
+    in property <int> cur_step: 0;
+    in property <int> max_step: 0;
+    in property <bool> can_back: false;
+    in property <bool> can_forward: true;
+    in-out property <float> timeline_pos: 0;
+    in-out property <bool> running: false;
+
+    // ---- ustawienia czytane przez Rusta ----
+    in-out property <int> nb_index: 0;      // 0 VN, 1 Moore, 2 pentagonalne los., 3 heksagonalne los.
+    in-out property <int> nuc_index: 0;     // 0 losowe, 1 gradient X, 2 gradient Y, 3 zagęszczone, 4 podłoże
+    in-out property <int> rule_index: 0;    // 0 izotropowy, 1 kierunkowy
+    in-out property <int> n_seeds: 40;
+    in-out property <int> steps_per_frame: 2;
+    in-out property <bool> periodic: true;
+    in-out property <bool> borders: true;
+    in-out property <float> dir_deg: -90;
+    in-out property <float> spread_deg: 20;
+    in-out property <float> aniso_k: 2;
+    in-out property <float> thermal_m: 3;
+    in-out property <int> pattern_index: 0;  // pkt 5: 0 brak, 1 warstwy AM, 2 Thornton (strefa T), 3 pasma, 4 bimodalna
+    in-out property <int> layers: 5;
+    in-out property <int> method_index: 0;   // 0 automat komórkowy, 1 Monte Carlo (Potts)
+    in-out property <int> dim_index: 0;      // 0 = 2D, 1 = 3D
+    in-out property <float> kt: 0;           // temperatura symulacji MC
+    in-out property <int> view3d_index: 0;   // 0 kostka, 1 przekrój
+    in-out property <float> slice_z: 32;
+    property <bool> ca2d: root.dim_index == 0 && root.method_index == 0;
+    in property <string> save_msg: "";
+    property <[string]> pattern_hints: [
+        "Zarodkowanie i reguła rozrostu z ustawień poniżej.",
+        "Druk 3D warstwa po warstwie: każda warstwa rośnie kierunkowo w górę na poprzedniej, na jej dnie pojawiają się nowe zarodki.",
+        "Cienka warstwa (model Thorntona, strefa T): drobne ziarna przy podłożu, nad nimi konkurencyjny wzrost kolumn.",
+        "Naprzemienne pasma drobnych i grubych ziaren (85% zarodków w pasmach drobnych).",
+        "Dwie fale zarodkowania: najpierw mało zarodków (duże ziarna), potem dużo w pozostałych lukach (małe ziarna).",
+    ];
+
+    callback reset();
+    callback step_forward();
+    callback step_back();
+    callback seek(int);
+    callback run();
+    callback stop();
+    callback redraw();
+    callback settings_changed();
+    callback save();
+
+    init => { keys.focus(); }
+
+    // skróty: ← / → krok, spacja start/stop, R reset
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { root.step_back(); return accept; }
+            if (e.text == Key.RightArrow) { root.step_forward(); return accept; }
+            if (e.text == " ") {
+                if (root.running) { root.stop(); } else { root.run(); }
+                return accept;
+            }
+            if (e.text == "r" || e.text == "R") { root.reset(); return accept; }
+            reject
+        }
+
+        HorizontalLayout {
+            // ================= panel sterowania =================
+            Rectangle {
+                width: 340px;
+                background: Theme.panel;
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 14px;
+
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text { text: "Generator mikrostruktur"; color: Theme.text; font-size: 24px; font-weight: 700; }
+                        Text { text: "Automat komórkowy i Monte Carlo · 2D / 3D"; color: Theme.muted; font-size: 12px; }
+                    }
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: max(self.height, settings.preferred-height);
+                        settings := VerticalLayout {
+                            width: parent.width;
+                            spacing: 14px;
+                            padding-right: 4px;
+                            alignment: start;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Field {
+                                    label: "METODA";
+                                    Dropdown {
+                                        model: ["Automat komórkowy", "Monte Carlo"];
+                                        current-index <=> root.method_index;
+                                        selected => { root.settings_changed(); }
+                                    }
+                                }
+                                Field {
+                                    label: "WYMIAR";
+                                    Dropdown {
+                                        model: ["2D  256×256", "3D  64×64×64"];
+                                        current-index <=> root.dim_index;
+                                        selected => { root.reset(); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: root.method_index == 0
+                                    ? "CA: puste komórki zajmowane przez sąsiednie ziarna, wszystkie komórki naraz (dwie przestrzenie)."
+                                    : "MC (Potts): komórki losowane po kolei, zmiana stanu gdy nie rośnie energia granic. Reset = losowe stany; przełączenie po CA = wygładzanie granic.";
+                                color: Theme.muted; font-size: 11px; wrap: word-wrap;
+                            }
+                            if root.dim_index == 1 : HorizontalLayout {
+                                spacing: 10px;
+                                Field {
+                                    label: "WIDOK 3D";
+                                    Dropdown {
+                                        model: ["Kostka (3 ściany)", "Przekrój XY"];
+                                        current-index <=> root.view3d_index;
+                                        selected => { root.redraw(); }
+                                    }
+                                }
+                            }
+                            if root.dim_index == 1 && root.view3d_index == 1 : Param {
+                                label: "Głębokość przekroju z"; value <=> root.slice_z; minimum: 0; maximum: 63; changed => { root.redraw(); }
+                            }
+                            Rectangle { height: 1px; background: Theme.border; }
+                            if root.ca2d : Field {
+                                label: "WZORZEC MIKROSTRUKTURY";
+                                Dropdown {
+                                    model: ["Brak (ustawienia ręczne)", "Warstwy AM (druk 3D)", "Cienka warstwa – strefa T", "Pasma drobne / grube", "Bimodalna (2 fale zarodków)"];
+                                    current-index <=> root.pattern_index;
+                                    selected => { root.reset(); }
+                                }
+                                Text { text: root.pattern_hints[root.pattern_index]; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+                            }
+                            if root.ca2d && root.pattern_index == 1 : Field {
+                                label: "LICZBA WARSTW";
+                                NumberBox { value <=> root.layers; minimum: 1; maximum: 16; edited => { root.reset(); keys.focus(); } }
+                            }
+                            Field {
+                                label: "SĄSIEDZTWO";
+                                Dropdown {
+                                    model: root.dim_index == 1
+                                        ? ["Von Neumann (6 sąsiadów)", "Moore (26 sąsiadów)"]
+                                        : ["Von Neumann", "Moore", "Pentagonalne losowe", "Heksagonalne losowe"];
+                                    current-index <=> root.nb_index;
+                                    selected => { root.settings_changed(); }
+                                }
+                            }
+                            if root.method_index == 0 : Field {
+                                label: "ZARODKOWANIE";
+                                Dropdown {
+                                    model: ["Losowe", "Gradient w osi X", "Gradient w osi Y", "Zagęszczone (ogniska)", "Podłoże (dolny brzeg)"];
+                                    current-index <=> root.nuc_index;
+                                    selected => { root.reset(); }
+                                }
+                            }
+                            Field {
+                                label: root.method_index == 0 ? "LICZBA ZARODKÓW" : "LICZBA STANÓW Q";
+                                NumberBox {
+                                    value <=> root.n_seeds;
+                                    minimum: 1;
+                                    maximum: 2000;
+                                    step: 10;
+                                    edited => { root.reset(); keys.focus(); }
+                                }
+                            }
+                            if root.method_index == 1 : Param {
+                                label: "Temperatura symulacji kT"; value <=> root.kt; minimum: 0; maximum: 2; changed => { root.settings_changed(); }
+                            }
+                            if root.ca2d : Field {
+                                label: "REGUŁA ROZROSTU";
+                                Dropdown {
+                                    model: ["Izotropowy", "Kierunkowy (gradient temperatury)"];
+                                    current-index <=> root.rule_index;
+                                    selected => { root.settings_changed(); }
+                                }
+                            }
+
+                            if root.ca2d && root.rule_index == 1 : VerticalLayout {
+                                spacing: 8px;
+                                Param { label: "Kierunek gradientu"; unit: "°"; value <=> root.dir_deg; minimum: -180; maximum: 180; changed => { root.settings_changed(); } }
+                                Param { label: "Rozrzut orientacji ziaren"; unit: "°"; value <=> root.spread_deg; minimum: 0; maximum: 90; changed => { root.settings_changed(); } }
+                                Param { label: "Anizotropia krystaliczna (k)"; value <=> root.aniso_k; minimum: 0; maximum: 8; changed => { root.settings_changed(); } }
+                                Param { label: "Wpływ gradientu (m)"; value <=> root.thermal_m; minimum: 0; maximum: 10; changed => { root.settings_changed(); } }
+                                Text { text: "−90° = rośnie w górę, 90° = w dół, 0° = w prawo"; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 22px;
+                                Check { text: "Periodyczne brzegi"; checked <=> root.periodic; toggled => { root.settings_changed(); } }
+                                Check { text: "Granice"; checked <=> root.borders; toggled => { root.redraw(); } }
+                            }
+
+                            Field {
+                                label: "KROKI NA KLATKĘ (START)";
+                                NumberBox { value <=> root.steps_per_frame; minimum: 1; maximum: 50; edited => { keys.focus(); } }
+                            }
+
+                        }
+                    }
+
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        IconButton { text: "Start"; icon: @image-url("icons/play.svg"); primary: true; enabled: !root.running && root.can_forward; clicked => { root.run(); } }
+                        IconButton { text: "Stop"; icon: @image-url("icons/stop.svg"); enabled: root.running; clicked => { root.stop(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        IconButton { text: "Krok wstecz"; icon: @image-url("icons/step-back.svg"); enabled: root.can_back; clicked => { root.step_back(); } }
+                        IconButton { text: "Krok w przód"; icon: @image-url("icons/step.svg"); enabled: root.can_forward; clicked => { root.step_forward(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        IconButton { text: "Reset"; icon: @image-url("icons/reset.svg"); clicked => { root.reset(); } }
+                        IconButton { text: "Zapisz wynik"; icon: @image-url("icons/save.svg"); clicked => { root.save(); } }
+                    }
+                    if root.save_msg != "" : Text { text: root.save_msg; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+
+            // ================= podgląd =================
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 18px;
+                spacing: 12px;
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.panel;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                    VerticalLayout {
+                        padding: 14px;
+                        Image {
+                            source: root.frame;
+                            image-fit: contain;
+                            image-rendering: pixelated;
+                        }
+                    }
+                }
+
+                // ---- oś czasu ----
+                Rectangle {
+                    background: Theme.panel;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 10px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            Caption { text: "OŚ CZASU"; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text {
+                                text: "Krok \{root.cur_step} / \{root.max_step}";
+                                color: Theme.text;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Track {
+                            minimum: 0;
+                            maximum: max(1, root.max_step);
+                            value <=> root.timeline_pos;
+                            knob: 28px;
+                            has-icon: true;
+                            icon: @image-url("icons/foot.svg");
+                            changed(v) => { root.seek(Math.round(v)); }
+                        }
+                    }
+                }
+
+                // ---- pasek stanu ----
+                Rectangle {
+                    height: 42px;
+                    background: Theme.panel;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 10px;
+                        Text { text: root.status; color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text { text: "\{Math.round(root.fill * 100)}%"; color: Theme.text; font-weight: 700; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        x: 0px;
+                        y: parent.height - 3px;
+                        height: 3px;
+                        width: parent.width * root.fill;
+                        background: Theme.accent;
+                    }
+                }
+            }
+        }
+    }
+}
